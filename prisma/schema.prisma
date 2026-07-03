@@ -1,0 +1,222 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model User {
+  id              String    @id
+  name            String
+  email           String    @unique
+  emailVerified   Boolean   @default(false)
+  image           String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  displayUsername String?
+  username        String?   @unique
+  accounts        Account[]
+  sessions        Session[]
+
+  @@map("user")
+}
+
+model Session {
+  id        String   @id
+  expiresAt DateTime
+  token     String   @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  ipAddress String?
+  userAgent String?
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("session")
+}
+
+model Account {
+  id                    String    @id
+  accountId             String
+  providerId            String
+  userId                String
+  accessToken           String?
+  refreshToken          String?
+  idToken               String?
+  accessTokenExpiresAt  DateTime?
+  refreshTokenExpiresAt DateTime?
+  scope                 String?
+  password              String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("account")
+}
+
+model Verification {
+  id         String   @id
+  identifier String
+  value      String
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([identifier])
+  @@map("verification")
+}
+
+model ApiToken {
+  provider  String   @id
+  token     String
+  expiresAt DateTime @map("expires_at")
+}
+
+model Franchise {
+  id    Int    @id
+  name  String
+  games Game[]
+}
+
+model Collection {
+  id   Int    @id
+  name String
+  type String
+
+  games Game[] @relation("gameCollection")
+}
+
+model Company {
+  id           Int       @id
+  parentId     Int?
+  country      String?
+  description  String?
+  name         String
+  foundingDate DateTime? @map("founding_date")
+  url          String?
+  status       String?
+  logoUrl      String?   @map("logo_url")
+
+  parent        Company?              @relation("parentCompany", fields: [parentId], references: [id])
+  children      Company[]             @relation("parentCompany")
+  gameRelations CompanyGameRelation[]
+}
+
+model Platform {
+  id              Int     @id
+  abbreviation    String?
+  alternativeName String? @map("alternative_name")
+  name            String
+  logo            String?
+  family          String?
+
+  games Game[] @relation("GamePlatforms")
+}
+
+model CompanyGameRelation {
+  id        Int                     @id @default(autoincrement())
+  companyId Int                     @map("company_id")
+  gameId    Int                     @map("game_id")
+  type      CompanyGameRelationType
+
+  company Company @relation(fields: [companyId], references: [id])
+  game    Game    @relation(fields: [gameId], references: [id])
+
+  @@unique([companyId, gameId, type])
+}
+
+model GameLocalization {
+  id       Int              @id
+  gameId   Int              @map("game_id")
+  type     LocalizationType
+  language String
+  game     Game             @relation(fields: [gameId], references: [id], onDelete: Cascade)
+}
+
+enum LocalizationType {
+  INTERFACE
+  AUDIO
+  SUBTITLES
+}
+
+model Game {
+  id        Int      @id
+  name      String
+  igdbUrl   String   @map("igdb_url")
+  cover     String?
+  storyline String?
+  summary   String?
+  themes    String[]
+
+  // websites and videos and screenshots to consider and another image outside of covers
+  genres      String[]
+  releaseDate DateTime?   @map("release_date") // first_release_date 
+  engine      String?
+  // alternative_names String[] helps to search
+  // keywords too
+  status      GameStatus?
+  type        GameType?
+
+  gameLocalizations GameLocalization[]
+  franchises        Franchise[]
+  collection        Collection[]          @relation("gameCollection")
+  gameRelations     CompanyGameRelation[]
+  baseRelations     GameRelation[]        @relation("baseGame")
+  relatedRelations  GameRelation[]        @relation("relatedGame")
+  // external games has some funky stuff that I want
+  platforms         Platform[]            @relation("GamePlatforms")
+}
+
+enum GameType {
+  MAIN_GAME
+  DLC
+  EXPANSION
+  BUNDLE
+  STANDALONE_EXPANSION
+  MOD
+  EPISODE
+  SEASON
+  REMAKE
+  REMASTER
+  EXPANDED_GAME
+  PORT
+  FORK
+  PACK_ADDON
+  UPDATE
+}
+
+enum GameStatus {
+  RELEASED
+  ALPHA
+  BETA
+  EARLY_ACCESS
+  OFFLINE
+  CANCELLED
+  RUMORED
+  DELISTED
+}
+
+model GameRelation {
+  id            Int              @id @default(autoincrement())
+  baseGameId    Int              @map("base_game_id")
+  relatedGameId Int              @map("related_game_id")
+  type          GameRelationType
+
+  baseGame    Game @relation("baseGame", fields: [baseGameId], references: [id], onDelete: Cascade)
+  relatedGame Game @relation("relatedGame", fields: [relatedGameId], references: [id], onDelete: Cascade)
+}
+
+enum GameRelationType {
+  REMAKE
+  REMASTER
+  PORT
+  DLC
+  EXPANSION
+  BUNDLE
+  SIMILAR
+  EXPANDED_VERSION
+}
