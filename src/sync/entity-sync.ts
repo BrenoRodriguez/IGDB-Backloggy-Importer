@@ -1,32 +1,76 @@
-import { REQUEST_LIMIT_API } from '../constants'
-import { IGDB } from '../lib/igdb-client'
-import type { EntityConfig } from './registry'
+import { requestIGDBMultiQuery } from '@/lib/igdb/request.js'
+import { REQUEST_LIMIT_API } from '../constants/index.js'
+import type { EntityConfig } from './registry.js'
+
+const CONCURRENCY = 5
+const MULTI_QUERY_AMOUNT = 4
 
 export async function firstSyncEntity(entityConfig: EntityConfig) {
   const { endpoint, fields, mapper, upserter, key } = entityConfig
 
   const fieldsString = fields.join(', ')
+  const batchSize = REQUEST_LIMIT_API * MULTI_QUERY_AMOUNT
 
-  let offset = 0
-  let hasMore = true
+  let nextOffset = 0
+  let completedPages = 0
+  let totalItems = 0
 
-  while (hasMore) {
-    const query = `
-      fields ${fieldsString};
-      limit ${REQUEST_LIMIT_API};
-      offset ${offset};
-    `
-    const rawItems = await IGDB.request(endpoint, query)
+  let hasFailed = false
 
-    if (rawItems.length === 0) {
-      hasMore = false
-      break
+  async function worker() {
+    while (!hasFailed) {
+      const startOffset = nextOffset
+      nextOffset += batchSize
+
+      const queries = Array.from({ length: MULTI_QUERY_AMOUNT }, (_, index) => {
+        const offset = startOffset + index * REQUEST_LIMIT_API
+
+        return `
+            query ${endpoint} "${key}_${offset}" {
+              fields ${fieldsString};
+              sort id asc;
+              limit ${REQUEST_LIMIT_API};
+              offset ${offset};
+            };
+          `
+      })
+
+      try {
+        const pages =
+          await requestIGDBMultiQuery<Parameters<typeof mapper>[0][number]>(
+            queries,
+          )
+
+        const rawItems = pages.flatMap((page) => page.result)
+
+        if (rawItems.length === 0) return
+
+        const mappedItems = mapper(rawItems)
+
+        await upserter(mappedItems)
+
+        completedPages += pages.length
+        totalItems += rawItems.length
+
+        if (completedPages % 10 === 0) {
+          console.log(
+            `Synced ${totalItems.toLocaleString()} ${key} items (${completedPages} pages)`,
+          )
+        }
+      } catch (error) {
+        hasFailed = true
+        throw error
+      }
     }
+  }
 
-    const mappedItems = mapper(rawItems)
-    await upserter(mappedItems)
+  const results = await Promise.allSettled(
+    Array.from({ length: CONCURRENCY }, () => worker()),
+  )
 
-    offset += REQUEST_LIMIT_API
-    console.log(`Synced ${rawItems.length} ${key} items!`)
+  const failed = results.find((result) => result.status === 'rejected')
+
+  if (failed?.status === 'rejected') {
+    throw failed.reason
   }
 }

@@ -1,55 +1,56 @@
-import { sql } from '../lib/postgres'
-import { unixTimeStampToDate } from '../utils'
+import { sql } from 'drizzle-orm'
+import { platform } from '@/db/schema/igdb.js'
+import { db } from '@/lib/db.js'
+import { unixTimeStampToDate } from '../utils/index.js'
 
 type RawPlatform = {
   id: number
-  abbreviation: string
-  alternative_name: string
+  abbreviation?: string
+  alternative_name?: string
   name: string
-  platform_logo: { id: number; url: string }
-  platform_family: { id: number; name: string }
+  platform_logo?: {
+    id: number
+    url: string
+  }
+  platform_family?: {
+    id: number
+    name: string
+  }
   slug: string
   updated_at: number
 }
 
-type Platform = {
-  igdb_id: number
-  name: string
-  slug: string | null
-  abbreviation: string | null
-  alternative_name: string | null
-  logo: string | null
-  family: string | null
-  updated_at: Date | null
-}
+type Platform = typeof platform.$inferInsert
 
 export function mapPlatform(rawPlatforms: RawPlatform[]): Platform[] {
-  return rawPlatforms.map((rawPlatform) => {
-    return {
-      igdb_id: rawPlatform.id,
-      name: rawPlatform.name,
-      slug: rawPlatform.slug ?? null,
-      abbreviation: rawPlatform.abbreviation ?? null,
-      alternative_name: rawPlatform.alternative_name ?? null,
-      family: rawPlatform.platform_family?.name ?? null,
-      logo: rawPlatform.platform_logo?.url ?? null,
-      updated_at: unixTimeStampToDate(rawPlatform.updated_at),
-    }
-  })
+  return rawPlatforms.map((rawPlatform) => ({
+    igdbId: rawPlatform.id,
+    name: rawPlatform.name,
+    slug: rawPlatform.slug,
+    abbreviation: rawPlatform.abbreviation ?? null,
+    alternativeName: rawPlatform.alternative_name ?? null,
+    family: rawPlatform.platform_family?.name ?? null,
+    logo: rawPlatform.platform_logo?.url ?? null,
+    updatedAt: unixTimeStampToDate(rawPlatform.updated_at),
+  }))
 }
 
 export async function upsertPlatform(platforms: Platform[]) {
   if (platforms.length === 0) return
 
-  await sql`
-    INSERT INTO platform ${sql(platforms)}
-    ON CONFLICT (igdb_id) DO UPDATE SET
-      name = EXCLUDED.name,
-      slug = EXCLUDED.slug,
-      updated_at = EXCLUDED.updated_at,
-      abbreviation = EXCLUDED.abbreviation,
-      alternative_name = EXCLUDED.alternative_name,
-      family = EXCLUDED.family,
-      logo = EXCLUDED.logo
-  `
+  await db
+    .insert(platform)
+    .values(platforms)
+    .onConflictDoUpdate({
+      target: platform.igdbId,
+      set: {
+        name: sql`excluded.name`,
+        slug: sql`excluded.slug`,
+        abbreviation: sql`excluded.abbreviation`,
+        alternativeName: sql`excluded.alternative_name`,
+        family: sql`excluded.family`,
+        logo: sql`excluded.logo`,
+        updatedAt: sql`excluded.updated_at`,
+      },
+    })
 }

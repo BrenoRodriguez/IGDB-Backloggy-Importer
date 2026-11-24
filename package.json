@@ -5,15 +5,27 @@
     "start": "tsx src/index.ts"
   },
   "dependencies": {
-    "bottleneck": "^2.19.5",
-    "dotenv": "^17.3.1",
-    "limiter": "^3.0.0",
-    "pg": "^8.20.0",
-    "postgres": "^3.4.8",
-    "tsx": "^4.21.0"
+    "axios": "^1.21.1",
+    "dotenv": "^18.0.10",
+    "drizzle-orm": "^1.0.0-rc.6",
+    "limiter": "^4.1.0",
+    "pg": "^8.23.1",
+    "postgres": "^4.1.1"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.4.7",
-    "@types/pg": "^8.18.0"
+    "@biomejs/biome": "2.6.8",
+    "@types/node": "^26.6.6",
+    "drizzle-kit": "^1.0.0-rc.6",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true,
+    "esbuild@0.25.12": true
+  },
+  "overrides": {
+    "@esbuild-kit/core-utils": {
+      "esbuild": "^0.28.1"
+    }
   }
 }

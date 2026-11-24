@@ -1,5 +1,7 @@
-import { sql } from '../lib/postgres'
-import { unixTimeStampToDate } from '../utils'
+import { sql } from 'drizzle-orm'
+import { franchise } from '@/db/schema/igdb.js'
+import { db } from '@/lib/db.js'
+import { unixTimeStampToDate } from '../utils/type-conversion.js'
 
 type RawFranchise = {
   id: number
@@ -8,32 +10,29 @@ type RawFranchise = {
   updated_at: number
 }
 
-type Franchise = {
-  igdb_id: number
-  name: string
-  slug: string
-  updated_at: Date | null
-}
+type Franchise = typeof franchise.$inferInsert
 
 export function mapFranchise(rawFranchises: RawFranchise[]): Franchise[] {
-  return rawFranchises.map((rawFranchise) => {
-    return {
-      igdb_id: rawFranchise.id,
-      name: rawFranchise.name,
-      slug: rawFranchise.slug,
-      updated_at: unixTimeStampToDate(rawFranchise.updated_at),
-    }
-  })
+  return rawFranchises.map(({ id, name, slug, updated_at }) => ({
+    igdbId: id,
+    name,
+    slug,
+    updatedAt: unixTimeStampToDate(updated_at),
+  }))
 }
 
 export async function upsertFranchise(franchises: Franchise[]) {
   if (franchises.length === 0) return
 
-  await sql`
-    INSERT INTO franchise ${sql(franchises)}
-    ON CONFLICT (igdb_id) DO UPDATE SET
-      name = EXCLUDED.name,
-      slug = EXCLUDED.slug,
-      updated_at = EXCLUDED.updated_at
-  `
+  await db
+    .insert(franchise)
+    .values(franchises)
+    .onConflictDoUpdate({
+      target: franchise.igdbId,
+      set: {
+        name: sql`excluded.name`,
+        slug: sql`excluded.slug`,
+        updatedAt: sql`excluded.updated_at`,
+      },
+    })
 }

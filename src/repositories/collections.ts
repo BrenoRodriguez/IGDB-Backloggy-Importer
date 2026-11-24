@@ -1,5 +1,7 @@
-import { sql } from '../lib/postgres'
-import { unixTimeStampToDate } from '../utils'
+import { sql } from 'drizzle-orm'
+import { collection } from '@/db/schema/igdb.js'
+import { db } from '@/lib/db.js'
+import { unixTimeStampToDate } from '../utils/type-conversion.js'
 
 type RawCollection = {
   id: number
@@ -8,20 +10,15 @@ type RawCollection = {
   updated_at: number
 }
 
-type Collection = {
-  igdb_id: number
-  name: string
-  slug: string
-  updated_at: Date | null
-}
+type Collection = typeof collection.$inferInsert
 
 export function mapCollection(rawCollections: RawCollection[]): Collection[] {
   return rawCollections.map((rawCollection) => {
     return {
-      igdb_id: rawCollection.id,
+      igdbId: rawCollection.id,
       name: rawCollection.name,
       slug: rawCollection.slug,
-      updated_at: unixTimeStampToDate(rawCollection.updated_at),
+      updatedAt: unixTimeStampToDate(rawCollection.updated_at),
     }
   })
 }
@@ -29,11 +26,15 @@ export function mapCollection(rawCollections: RawCollection[]): Collection[] {
 export async function upsertCollection(collections: Collection[]) {
   if (collections.length === 0) return
 
-  await sql`
-    INSERT INTO collection ${sql(collections)}
-    ON CONFLICT (igdb_id) DO UPDATE SET
-      name = EXCLUDED.name,
-      slug = EXCLUDED.slug,
-      updated_at = EXCLUDED.updated_at
-  `
+  await db
+    .insert(collection)
+    .values(collections)
+    .onConflictDoUpdate({
+      target: collection.igdbId,
+      set: {
+        name: sql`excluded.name`,
+        slug: sql`excluded.slug`,
+        updatedAt: sql`excluded.updated_at`,
+      },
+    })
 }

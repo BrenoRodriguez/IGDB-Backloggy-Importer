@@ -1,5 +1,12 @@
-import { entityRegistry, firstSyncEntity } from './sync'
-import { getErrorMessage } from './utils'
+import 'dotenv/config'
+
+import {
+  type EntityConfig,
+  type EntityRegistry,
+  entityRegistry,
+  firstSyncEntity,
+} from './sync/index.js'
+import { getErrorMessage } from './utils/index.js'
 
 async function main() {}
 
@@ -10,15 +17,31 @@ function formatDuration(ms: number): string {
 }
 async function firstSync() {
   const start = performance.now()
+
   try {
-    for (let i = 0; i < entityRegistry.length; i++) {
-      await firstSyncEntity(entityRegistry[i])
-    }
+    console.log('Syncing entities...')
+    await syncEntities(entityRegistry.entities)
+
+    console.log('Syncing relations...')
+    await syncEntities(entityRegistry.relations)
   } catch (error) {
-    console.error(`Error with the initial sync ${getErrorMessage(error)}`)
+    console.error('Error with the initial sync:')
+    console.error(error)
+  } finally {
+    console.log(`It took ${formatDuration(performance.now() - start)}`)
   }
-  const duration = performance.now() - start
-  console.log(`It took ${formatDuration(duration)}`)
+}
+
+async function syncEntities(entities: EntityConfig[]) {
+  const results = await Promise.allSettled(
+    entities.map((entity) => firstSyncEntity(entity)),
+  )
+
+  const failed = results.find((result) => result.status === 'rejected')
+
+  if (failed?.status === 'rejected') {
+    throw failed.reason
+  }
 }
 
 await firstSync()

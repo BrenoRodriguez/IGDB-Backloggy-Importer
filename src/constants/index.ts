@@ -1,3 +1,3 @@
-export * from './countries'
-export * from './igdb'
-export * from './maps'
+export * from './countries.js'
+export * from './igdb.js'
+export * from './maps.js'

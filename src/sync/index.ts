@@ -1,2 +1,2 @@
-export * from './entity-sync'
-export * from './registry'
+export * from './entity-sync.js'
+export * from './registry.js'

@@ -1,5 +1,8 @@
 /** biome-ignore-all lint/style/noMagicNumbers: <map index> */
 
+import type { companyType } from '@/db/enums/igdb.js'
+import type { game } from '@/db/schema/igdb.js'
+
 export const GAME_MODES = new Map([
   [1, 'SINGLE_PLAYER'],
   [2, 'MULTIPLAYER'],
@@ -8,8 +11,9 @@ export const GAME_MODES = new Map([
   [5, 'MMO'],
   [6, 'BATTLE_ROYALE'],
 ])
+type GameStatus = NonNullable<typeof game.$inferInsert.status>
 
-export const GAME_STATUS = new Map([
+export const GAME_STATUS = new Map<number, GameStatus>([
   [0, 'RELEASED'],
   [2, 'ALPHA'],
   [3, 'BETA'],
@@ -20,7 +24,9 @@ export const GAME_STATUS = new Map([
   [8, 'DELISTED'],
 ])
 
-export const GAME_TYPES = new Map([
+type GameType = NonNullable<typeof game.$inferInsert.type>
+
+export const GAME_TYPES = new Map<number, GameType>([
   [0, 'MAIN_GAME'],
   [1, 'DLC'],
   [2, 'EXPANSION'],
@@ -38,7 +44,9 @@ export const GAME_TYPES = new Map([
   [14, 'UPDATE'],
 ])
 
-export const COMPANY_STATUS = new Map([
+type CompanyType = (typeof companyType.enumValues)[number]
+
+export const COMPANY_STATUS = new Map<number, CompanyType>([
   [1, 'MAIN_COMPANY'],
   [2, 'DIVISION'],
   [3, 'SUBSIDIARY'],

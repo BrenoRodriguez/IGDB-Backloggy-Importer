@@ -1,8 +1,15 @@
-import { LANGUAGES } from '../constants/maps'
-import { IGDB } from '../lib/igdb-client'
-import { sql } from '../lib/postgres'
-import { batchInsertRelations } from '../utils'
-import { mapGame, upsertGame } from './games'
+import { inArray } from 'drizzle-orm'
+import { game, languageSupport } from '@/db/schema/igdb.js'
+import {
+  collectionGame,
+  franchiseGame,
+  gameGame,
+  platformGame,
+} from '@/db/schema/igdb-junction-tables.js'
+import { requestIGDB } from '@/lib/igdb/request.js'
+import { LANGUAGES } from '../constants/maps.js'
+import { db } from '../lib/db.js'
+import { mapGame, upsertGame } from './games.js'
 
 type RawGameRelations = {
   id: number
@@ -21,293 +28,236 @@ type RawGameRelations = {
   language_support?: { id: number; language: number }[]
 }
 
+type GameGameInsert = typeof gameGame.$inferInsert
+type GameRelationType = NonNullable<GameGameInsert['relationType']>
+
 type GameRelations = {
-  gameGame: {
-    related_game_id: number
-    relation_type: string
-    base_game_id: number
-  }[]
-  languageSupport: { game_id: number; language: string }[]
-  franchiseGame: { game_id: number; franchise_id: number }[]
-  platformGame: { game_id: number; platform_id: number }[]
-  collectionGame: { game_id: number; collection_id: number }[]
+  gameGame: GameGameInsert[]
+  languageSupport: (typeof languageSupport.$inferInsert)[]
+  franchiseGame: (typeof franchiseGame.$inferInsert)[]
+  platformGame: (typeof platformGame.$inferInsert)[]
+  collectionGame: (typeof collectionGame.$inferInsert)[]
 }
 
-export function mapGameRelations(
-  rawGames: RawGameRelations[],
-): GameRelations | undefined {
-  if (rawGames.length === 0) return undefined
+type RelatedGameField =
+  | 'remakes'
+  | 'remasters'
+  | 'ports'
+  | 'dlcs'
+  | 'expansions'
+  | 'standalone_expansions'
+  | 'bundles'
+  | 'similar_games'
+  | 'expanded_games'
 
-  const gameGame = rawGames.flatMap(mapGameToGame)
-  const languageSupport = rawGames.flatMap(mapGameToLanguage)
-  const franchiseGame = rawGames.flatMap(mapFranchiseToGame)
-  const platformGame = rawGames.flatMap(mapPlatformToGame)
-  const collectionGame = rawGames.flatMap(mapCollectionToGame)
+const GAME_RELATION_FIELDS = [
+  { field: 'remakes', relationType: 'REMAKE' },
+  { field: 'remasters', relationType: 'REMASTER' },
+  { field: 'ports', relationType: 'PORT' },
+  { field: 'dlcs', relationType: 'DLC' },
+  { field: 'expansions', relationType: 'EXPANSION' },
+  { field: 'standalone_expansions', relationType: 'EXPANSION' },
+  { field: 'bundles', relationType: 'BUNDLE' },
+  { field: 'similar_games', relationType: 'SIMILAR' },
+  { field: 'expanded_games', relationType: 'EXPANDED_VERSION' },
+] as const satisfies {
+  field: RelatedGameField
+  relationType: GameRelationType
+}[]
 
+export function mapGameRelations(rawGames: RawGameRelations[]): GameRelations {
   return {
-    gameGame,
-    languageSupport,
-    franchiseGame,
-    platformGame,
-    collectionGame,
+    gameGame: rawGames.flatMap(mapGameToGame),
+    languageSupport: rawGames.flatMap(mapGameToLanguage),
+    franchiseGame: rawGames.flatMap(mapFranchiseToGame),
+    platformGame: rawGames.flatMap(mapPlatformToGame),
+    collectionGame: rawGames.flatMap(mapCollectionToGame),
   }
 }
 
-function mapGameToGame(rawGame: RawGameRelations) {
-  const remakes =
-    rawGame.remakes?.map((remake) => {
-      return {
-        base_game_id: rawGame.id,
-        related_game_id: remake,
-        relation_type: 'REMAKE',
-      }
-    }) ?? []
-
-  const remasters =
-    rawGame.remasters?.map((remaster) => {
-      return {
-        base_game_id: rawGame.id,
-        related_game_id: remaster,
-        relation_type: 'REMASTER',
-      }
-    }) ?? []
-
-  const ports =
-    rawGame.ports?.map((port) => {
-      return {
-        base_game_id: rawGame.id,
-        related_game_id: port,
-        relation_type: 'PORT',
-      }
-    }) ?? []
-
-  const dlcs =
-    rawGame.dlcs?.map((dlc) => {
-      return {
-        base_game_id: rawGame.id,
-        related_game_id: dlc,
-        relation_type: 'DLC',
-      }
-    }) ?? []
-
-  const expansions =
-    rawGame.expansions?.map((expansion) => {
-      return {
-        base_game_id: rawGame.id,
-        related_game_id: expansion,
-        relation_type: 'EXPANSION',
-      }
-    }) ?? []
-
-  const standaloneExpansions =
-    rawGame.standalone_expansions?.map((expansion) => {
-      return {
-        base_game_id: rawGame.id,
-        related_game_id: expansion,
-        relation_type: 'EXPANSION',
-      }
-    }) ?? []
-
-  const bundles =
-    rawGame.bundles?.map((bundle) => {
-      return {
-        base_game_id: rawGame.id,
-        related_game_id: bundle,
-        relation_type: 'BUNDLE',
-      }
-    }) ?? []
-
-  const similarGames =
-    rawGame.similar_games?.map((similarGame) => {
-      return {
-        base_game_id: rawGame.id,
-        related_game_id: similarGame,
-        relation_type: 'SIMILAR',
-      }
-    }) ?? []
-
-  const expandedVersions =
-    rawGame.expanded_games?.map((expandedGame) => {
-      return {
-        base_game_id: rawGame.id,
-        related_game_id: expandedGame,
-        relation_type: 'EXPANDED_VERSION',
-      }
-    }) ?? []
-
-  return [
-    ...remakes,
-    ...remasters,
-    ...ports,
-    ...dlcs,
-    ...expansions,
-    ...standaloneExpansions,
-    ...bundles,
-    ...similarGames,
-    ...expandedVersions,
-  ]
-}
-
-function mapGameToLanguage(rawGame: RawGameRelations) {
-  const uniqueLanguageIds = [
-    ...new Set(rawGame.language_support?.map(({ language }) => language) ?? []),
-  ]
-
-  if (!uniqueLanguageIds) {
-    return []
-  }
-
-  return uniqueLanguageIds
-    .map((languageId) => {
-      const language = LANGUAGES.get(languageId)
-      if (!language) return undefined
-
-      return {
-        game_id: rawGame.id,
-        language,
-      }
-    })
-    .filter((language) => !!language)
-}
-
-function mapFranchiseToGame(rawGame: RawGameRelations) {
-  return (
-    rawGame.franchises?.map((franchise) => ({
-      game_id: rawGame.id,
-      franchise_id: franchise,
-    })) ?? []
+function mapGameToGame(rawGame: RawGameRelations): GameGameInsert[] {
+  return GAME_RELATION_FIELDS.flatMap(({ field, relationType }) =>
+    (rawGame[field] ?? []).map((relatedGameId) => ({
+      baseGameId: rawGame.id,
+      relatedGameId,
+      relationType,
+    })),
   )
 }
 
-function mapPlatformToGame(rawGame: RawGameRelations) {
-  return (
-    rawGame.platforms?.map((platform) => ({
-      game_id: rawGame.id,
-      platform_id: platform,
-    })) ?? []
+function mapGameToLanguage(
+  rawGame: RawGameRelations,
+): (typeof languageSupport.$inferInsert)[] {
+  const languageIds = new Set(
+    rawGame.language_support?.map(({ language }) => language) ?? [],
   )
+
+  return [...languageIds].flatMap((languageId) => {
+    const language = LANGUAGES.get(languageId)
+
+    return language ? [{ gameId: rawGame.id, language }] : []
+  })
 }
 
-function mapCollectionToGame(rawGame: RawGameRelations) {
-  return (
-    rawGame.collections?.map((collection) => ({
-      game_id: rawGame.id,
-      collection_id: collection,
-    })) ?? []
-  )
+function mapFranchiseToGame(
+  rawGame: RawGameRelations,
+): (typeof franchiseGame.$inferInsert)[] {
+  return (rawGame.franchises ?? []).map((franchiseId) => ({
+    gameId: rawGame.id,
+    franchiseId,
+  }))
 }
 
-export async function upsertGameRelations(allRelations: GameRelations) {
-  if (!allRelations) return
+function mapPlatformToGame(
+  rawGame: RawGameRelations,
+): (typeof platformGame.$inferInsert)[] {
+  return (rawGame.platforms ?? []).map((platformId) => ({
+    gameId: rawGame.id,
+    platformId,
+  }))
+}
 
-  // 1. Collect all game IDs referenced across all relation tables
+function mapCollectionToGame(
+  rawGame: RawGameRelations,
+): (typeof collectionGame.$inferInsert)[] {
+  return (rawGame.collections ?? []).map((collectionId) => ({
+    gameId: rawGame.id,
+    collectionId,
+  }))
+}
+
+export async function upsertGameRelations(relations: GameRelations) {
   const allGameIds = [
-    ...allRelations.gameGame.flatMap((r) => [
-      r.base_game_id,
-      r.related_game_id,
+    ...relations.gameGame.flatMap(({ baseGameId, relatedGameId }) => [
+      baseGameId,
+      relatedGameId,
     ]),
-    ...allRelations.platformGame.map((r) => r.game_id),
-    ...allRelations.franchiseGame.map((r) => r.game_id),
-    ...allRelations.collectionGame.map((r) => r.game_id),
-    ...allRelations.languageSupport.map((r) => r.game_id),
+    ...relations.languageSupport.map(({ gameId }) => gameId),
+    ...relations.franchiseGame.map(({ gameId }) => gameId),
+    ...relations.platformGame.map(({ gameId }) => gameId),
+    ...relations.collectionGame.map(({ gameId }) => gameId),
   ]
 
-  // 2. Ensure all those games exist, get the set of IDs that are still missing
   const missingGameIds = await ensureGamesExist(allGameIds)
 
-  // 3. Filter each relation array to remove rows referencing missing games
-  const filteredGameGame = allRelations.gameGame.filter(
-    (r) =>
-      !missingGameIds.has(r.base_game_id) &&
-      !missingGameIds.has(r.related_game_id),
-  )
-  const filteredPlatformGame = allRelations.platformGame.filter(
-    (r) => !missingGameIds.has(r.game_id),
-  )
-  const filteredFranchiseGame = allRelations.franchiseGame.filter(
-    (r) => !missingGameIds.has(r.game_id),
-  )
-  const filteredCollectionGame = allRelations.collectionGame.filter(
-    (r) => !missingGameIds.has(r.game_id),
-  )
-  const filteredLanguageSupport = allRelations.languageSupport.filter(
-    (r) => !missingGameIds.has(r.game_id),
-  )
+  const validGame = (gameId: number) => !missingGameIds.has(gameId)
+
+  const validRelations = {
+    gameGame: relations.gameGame.filter(
+      ({ baseGameId, relatedGameId }) =>
+        validGame(baseGameId) && validGame(relatedGameId),
+    ),
+    languageSupport: relations.languageSupport.filter(({ gameId }) =>
+      validGame(gameId),
+    ),
+    franchiseGame: relations.franchiseGame.filter(({ gameId }) =>
+      validGame(gameId),
+    ),
+    platformGame: relations.platformGame.filter(({ gameId }) =>
+      validGame(gameId),
+    ),
+    collectionGame: relations.collectionGame.filter(({ gameId }) =>
+      validGame(gameId),
+    ),
+  }
 
   await Promise.all([
-    upsertGameGame(filteredGameGame),
-    upsertLanguageSupport(filteredLanguageSupport),
-    upsertFranchiseGame(filteredFranchiseGame),
-    upsertPlatformGame(filteredPlatformGame),
-    upsertCollectionGame(filteredCollectionGame),
+    insertInBatches(validRelations.gameGame, (batch) =>
+      db.insert(gameGame).values(batch).onConflictDoNothing(),
+    ),
+
+    insertInBatches(validRelations.languageSupport, (batch) =>
+      db.insert(languageSupport).values(batch).onConflictDoNothing(),
+    ),
+
+    insertInBatches(validRelations.franchiseGame, (batch) =>
+      db.insert(franchiseGame).values(batch).onConflictDoNothing(),
+    ),
+
+    insertInBatches(validRelations.platformGame, (batch) =>
+      db.insert(platformGame).values(batch).onConflictDoNothing(),
+    ),
+
+    insertInBatches(validRelations.collectionGame, (batch) =>
+      db.insert(collectionGame).values(batch).onConflictDoNothing(),
+    ),
   ])
 }
 
-async function upsertGameGame(rows: GameRelations['gameGame']) {
-  await batchInsertRelations(
-    'game_game',
-    rows,
-    '(base_game_id, related_game_id, relation_type)',
-  )
-}
-
-async function upsertLanguageSupport(rows: GameRelations['languageSupport']) {
-  await batchInsertRelations('language_support', rows, '(game_id, language)')
-}
-
-async function upsertFranchiseGame(rows: GameRelations['franchiseGame']) {
-  await batchInsertRelations('franchise_game', rows, '(franchise_id, game_id)')
-}
-
-async function upsertPlatformGame(rows: GameRelations['platformGame']) {
-  await batchInsertRelations('platform_game', rows, '(game_id, platform_id)')
-}
-
-async function upsertCollectionGame(rows: GameRelations['collectionGame']) {
-  await batchInsertRelations(
-    'collection_game',
-    rows,
-    '(collection_id, game_id)',
-  )
-}
-
 async function ensureGamesExist(gameIds: number[]): Promise<Set<number>> {
-  if (gameIds.length === 0) return new Set()
-
   const uniqueIds = [...new Set(gameIds)]
 
-  // Find which IDs are missing
-  const existing = await sql<{ igdb_id: number }[]>`
-    SELECT igdb_id FROM game WHERE igdb_id = ANY(${uniqueIds})
-  `
-  const existingSet = new Set(existing.map((row) => row.igdb_id))
-  const missingIds = uniqueIds.filter((id) => !existingSet.has(id))
+  if (uniqueIds.length === 0) return new Set()
+
+  // Check which games already exist.
+  const existingIds = new Set<number>()
+
+  for (let i = 0; i < uniqueIds.length; i += 1000) {
+    const batch = uniqueIds.slice(i, i + 1000)
+
+    const existing = await db
+      .select({ igdbId: game.igdbId })
+      .from(game)
+      .where(inArray(game.igdbId, batch))
+
+    for (const row of existing) {
+      existingIds.add(row.igdbId)
+    }
+  }
+
+  const missingIds = uniqueIds.filter((id) => !existingIds.has(id))
+
+  console.log({
+    requested: uniqueIds.length,
+    existing: existingIds.size,
+    missing: missingIds.length,
+  })
 
   if (missingIds.length === 0) return new Set()
 
   console.log(`Fetching ${missingIds.length} missing games for relations...`)
 
+  const fetchedIds = new Set<number>()
   const BATCH_SIZE = 100
+
   for (let i = 0; i < missingIds.length; i += BATCH_SIZE) {
     const batchIds = missingIds.slice(i, i + BATCH_SIZE)
+
     const query = `
       fields id, name, url, cover.url, themes.name, genres.name,
              first_release_date, game_engines.name, game_status, game_type,
              storyline, slug, updated_at, summary;
       where id = (${batchIds.join(',')});
     `
-    const rawGames = await IGDB.request<any>('games', query)
-    if (rawGames.length > 0) {
-      const mappedGames = mapGame(rawGames)
-      await upsertGame(mappedGames)
+
+    const rawGames = await requestIGDB<Parameters<typeof mapGame>[0][number]>(
+      'games',
+      query,
+    )
+    //Debug
+    const invalidGames = rawGames.filter(
+      ({ updated_at }) =>
+        !Number.isFinite(updated_at) ||
+        Number.isNaN(new Date(updated_at * 1000).getTime()),
+    )
+
+    if (invalidGames.length > 0) {
+      console.error('Games with invalid updated_at:', invalidGames)
+    }
+    // Debug
+    const requestedIds = new Set(batchIds)
+    const requestedGames = rawGames.filter(({ id }) => requestedIds.has(id))
+
+    if (requestedGames.length === 0) continue
+
+    await upsertGame(mapGame(requestedGames))
+
+    for (const { id } of requestedGames) {
+      fetchedIds.add(id)
     }
   }
 
-  const existingAfter = await sql<{ igdb_id: number }[]>`
-  SELECT igdb_id FROM game WHERE igdb_id = ANY(${missingIds})
-`
-  const existingAfterSet = new Set(existingAfter.map((row) => row.igdb_id))
-  const stillMissing = missingIds.filter((id) => !existingAfterSet.has(id))
+  const stillMissing = missingIds.filter((id) => !fetchedIds.has(id))
 
   if (stillMissing.length > 0) {
     console.warn(
@@ -316,4 +266,15 @@ async function ensureGamesExist(gameIds: number[]): Promise<Set<number>> {
   }
 
   return new Set(stillMissing)
+}
+
+async function insertInBatches<T>(
+  rows: T[],
+  insertBatch: (batch: T[]) => PromiseLike<unknown>,
+  batchSize = 5000,
+) {
+  for (let i = 0; i < rows.length; i += batchSize) {
+    const batch = rows.slice(i, i + batchSize)
+    await insertBatch(batch)
+  }
 }
