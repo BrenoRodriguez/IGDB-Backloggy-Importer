@@ -5,17 +5,28 @@
     // "rootDir": "./src",
     // "outDir": "./dist",
     "paths": {
-      "@/*": ["./src/*"]
+      "@/*": ["./src/*"],
+      "@backloggy/database/schema": [
+        "./node_modules/@backloggy/database/src/schema/index.ts"
+      ],
+      "@backloggy/database/enums": [
+        "./node_modules/@backloggy/database/src/enums/index.ts"
+      ],
+      "@backloggy/database/relations": [
+        "./node_modules/@backloggy/database/src/relations.ts"
+      ]
     },
     // Environment Settings
     // See also https://aka.ms/tsconfig/module
-    "module": "nodenext",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
     "target": "esnext",
     // For nodejs:
     "lib": ["esnext"],
     "types": ["node"],
     // and npm install -D @types/node
-
+    "allowImportingTsExtensions": true,
+    "noEmit": true,
     // Other Outputs
     "sourceMap": true,
     "declaration": true,

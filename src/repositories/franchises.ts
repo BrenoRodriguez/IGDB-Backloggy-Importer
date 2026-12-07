@@ -1,5 +1,5 @@
+import { franchise } from '@backloggy/database'
 import { sql } from 'drizzle-orm'
-import { franchise } from '@/db/schema/igdb.js'
 import { db } from '@/lib/db.js'
 import { unixTimeStampToDate } from '../utils/type-conversion.js'
 

@@ -17,6 +17,7 @@ IGDBApi.interceptors.response.use(
 
     const shouldRetry =
       !error.response ||
+      error.response.status === 429 ||
       (error.response.status >= 500 && error.response.status < 600)
 
     if (!shouldRetry) return Promise.reject(error)

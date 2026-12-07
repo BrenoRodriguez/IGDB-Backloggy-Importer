@@ -1,2 +1,5 @@
 export * from './errors.js'
+export * from './filters.ts'
+export * from './get-existing-ids.js'
+export * from './insert-batch.js'
 export * from './type-conversion.js'

@@ -1,7 +1,6 @@
 /** biome-ignore-all lint/style/noMagicNumbers: <map index> */
 
-import type { companyType } from '@/db/enums/igdb.js'
-import type { game } from '@/db/schema/igdb.js'
+import type { companyType, game } from '@backloggy/database'
 
 export const GAME_MODES = new Map([
   [1, 'SINGLE_PLAYER'],

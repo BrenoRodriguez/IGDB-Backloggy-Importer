@@ -1,14 +1,13 @@
 import 'dotenv/config'
 
+import { requestIGDB } from './lib/igdb/request.js'
+import { processCompanyRelationsStaging } from './repositories/company-relations.js'
+import { processGameRelationsStaging } from './repositories/game-relations.js'
 import {
-  type EntityConfig,
   type EntityRegistry,
   entityRegistry,
   firstSyncEntity,
 } from './sync/index.js'
-import { getErrorMessage } from './utils/index.js'
-
-async function main() {}
 
 function formatDuration(ms: number): string {
   const minutes = Math.floor(ms / 60000)
@@ -20,10 +19,10 @@ async function firstSync() {
 
   try {
     console.log('Syncing entities...')
-    await syncEntities(entityRegistry.entities)
-
-    console.log('Syncing relations...')
-    await syncEntities(entityRegistry.relations)
+    await syncEntities(entityRegistry)
+    console.log('Processing relations...')
+    await processGameRelationsStaging()
+    await processCompanyRelationsStaging()
   } catch (error) {
     console.error('Error with the initial sync:')
     console.error(error)
@@ -32,7 +31,7 @@ async function firstSync() {
   }
 }
 
-async function syncEntities(entities: EntityConfig[]) {
+async function syncEntities(entities: EntityRegistry[]) {
   const results = await Promise.allSettled(
     entities.map((entity) => firstSyncEntity(entity)),
   )

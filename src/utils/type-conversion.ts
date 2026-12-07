@@ -33,6 +33,6 @@ export function normalizeObjectArrayToName(
   }[],
 ) {
   return array?.map((item) => {
-    return item.name
+    return item.name === 'Role-playing (RPG)' ? 'RPG' : item.name
   })
 }

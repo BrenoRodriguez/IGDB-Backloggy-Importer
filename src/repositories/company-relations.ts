@@ -1,120 +1,133 @@
-import { inArray, sql } from 'drizzle-orm'
-import { company, game } from '@/db/schema/igdb.js'
-import { companyGame } from '@/db/schema/igdb-junction-tables.js'
+import {
+  company,
+  companyGame,
+  companyRelationsStaging,
+  game,
+} from '@backloggy/database'
+import { asc, gt, inArray, sql } from 'drizzle-orm'
 import { db } from '@/lib/db.js'
-import { requestIGDB } from '@/lib/igdb/request.js'
-import { mapCompany, upsertCompany } from './companies.js'
-import { mapGame, upsertGame } from './games.js'
-
-type RawCompany = Parameters<typeof mapCompany>[0][number]
-type RawGame = Parameters<typeof mapGame>[0][number]
+import { insertInBatches } from '@/utils/insert-batch.js'
 
 type RawCompanyRelations = {
   id: number
-  developed: number[]
-  published: number[]
-  parent?: number
+  developed?: number[]
+  published?: number[]
+  parent?: number | null
 }
 
-type CompanyRelations = {
-  companyGame: (typeof companyGame.$inferInsert)[]
-  companyCompany: {
-    parentId: number
-    childrenId: number
-  }[]
-}
+type CompanyRelationsStagingInsert = typeof companyRelationsStaging.$inferInsert
 
-const FETCH_BATCH_SIZE = 100
-const UPDATE_BATCH_SIZE = 1000
-const INSERT_BATCH_SIZE = 1000
+type CompanyGameInsert = typeof companyGame.$inferInsert
 
-export function mapCompanyRelations(
+const PROCESS_BATCH_SIZE = 1000
+const INSERT_BATCH_SIZE = 5000
+
+export function mapCompanyRelationsToStaging(
   rawCompanies: RawCompanyRelations[],
-): CompanyRelations | undefined {
-  if (rawCompanies.length === 0) return undefined
-
-  const companyCompany = rawCompanies
-    .map(mapCompanyToCompany)
-    .filter((row) => row !== undefined)
-
-  const companyGame = rawCompanies.flatMap(mapCompanyToGame)
-
-  return {
-    companyCompany,
-    companyGame,
-  }
+): CompanyRelationsStagingInsert[] {
+  return rawCompanies.map((rawCompany) => ({
+    companyId: rawCompany.id,
+    parent: rawCompany.parent ?? null,
+    developed: rawCompany.developed ?? null,
+    published: rawCompany.published ?? null,
+  }))
 }
 
-function mapCompanyToCompany(rawCompany: RawCompanyRelations) {
-  const parentId = Number(rawCompany.parent)
-  const childrenId = Number(rawCompany.id)
+export async function stageCompanyRelations(
+  rows: CompanyRelationsStagingInsert[],
+) {
+  await insertInBatches(rows, (batch) =>
+    db
+      .insert(companyRelationsStaging)
+      .values(batch)
+      .onConflictDoUpdate({
+        target: companyRelationsStaging.companyId,
+        set: {
+          parent: sql`excluded.parent`,
+          developed: sql`excluded.developed`,
+          published: sql`excluded.published`,
+        },
+      }),
+  )
+}
 
-  if (
-    rawCompany.parent === undefined ||
-    !Number.isFinite(parentId) ||
-    !Number.isFinite(childrenId)
-  ) {
-    return
+// Called after all entities have been synchronized.
+export async function processCompanyRelationsStaging() {
+  let lastCompanyId = 0
+  let processed = 0
+
+  while (true) {
+    const rows = await db
+      .select()
+      .from(companyRelationsStaging)
+      .where(gt(companyRelationsStaging.companyId, lastCompanyId))
+      .orderBy(asc(companyRelationsStaging.companyId))
+      .limit(PROCESS_BATCH_SIZE)
+
+    const lastRow = rows.at(-1)
+    if (!lastRow) break
+
+    lastCompanyId = lastRow.companyId
+
+    const companyGameRows = mapCompanyToGame(rows)
+
+    await Promise.all([
+      updateCompanyParents(rows),
+      upsertCompanyGame(companyGameRows),
+    ])
+
+    processed += rows.length
+
+    if (processed % 10000 === 0) {
+      console.log(
+        `Processed ${processed.toLocaleString()} staged company relations`,
+      )
+    }
   }
 
-  return { parentId, childrenId }
+  console.log(
+    `Finished processing ${processed.toLocaleString()} staged company relations`,
+  )
 }
 
 function mapCompanyToGame(
-  rawCompany: RawCompanyRelations,
-): (typeof companyGame.$inferInsert)[] {
-  const companyId = Number(rawCompany.id)
-
-  if (!Number.isFinite(companyId) || companyId <= 0) return []
-
-  const mapGames = (ids: number[], type: 'DEVELOPED' | 'PUBLISHED') =>
-    ids
-      .map(Number)
-      .filter((id) => Number.isFinite(id) && id > 0)
-      .map((gameId) => ({
-        companyId,
+  rows: (typeof companyRelationsStaging.$inferSelect)[],
+): CompanyGameInsert[] {
+  return rows.flatMap((row) => {
+    const mapGames = (ids: number[] | null, type: 'DEVELOPED' | 'PUBLISHED') =>
+      (ids ?? []).map((gameId) => ({
+        companyId: row.companyId,
         gameId,
         type,
       }))
 
-  return [
-    ...mapGames(rawCompany.developed ?? [], 'DEVELOPED'),
-    ...mapGames(rawCompany.published ?? [], 'PUBLISHED'),
-  ]
+    return [
+      ...mapGames(row.developed, 'DEVELOPED'),
+      ...mapGames(row.published, 'PUBLISHED'),
+    ]
+  })
 }
 
-export async function upsertCompanyRelations(
-  allRelations: CompanyRelations | undefined,
+async function updateCompanyParents(
+  rows: (typeof companyRelationsStaging.$inferSelect)[],
 ) {
-  if (!allRelations) return
-
-  await Promise.all([
-    upsertCompanyCompany(allRelations.companyCompany),
-    upsertCompanyGame(allRelations.companyGame),
-  ])
-}
-
-async function upsertCompanyCompany(rows: CompanyRelations['companyCompany']) {
-  if (rows.length === 0) return
-
-  // Deduplicate by child ID. The last parent assignment wins.
-  const uniqueRows = [
-    ...new Map(rows.map((row) => [row.childrenId, row])).values(),
-  ]
-
-  const allParentIds = uniqueRows.map((row) => row.parentId)
-
-  const stillMissingParents = await ensureCompaniesExist(allParentIds)
-
-  const validRows = uniqueRows.filter(
-    (row) => !stillMissingParents.has(row.parentId),
+  const parentRows = rows.flatMap((row) =>
+    row.parent == null
+      ? []
+      : [{ childrenId: row.companyId, parentId: row.parent }],
   )
 
-  if (validRows.length === 0) return
+  if (parentRows.length === 0) return
 
-  // Bulk update in batches instead of individual queries.
-  for (let i = 0; i < validRows.length; i += UPDATE_BATCH_SIZE) {
-    const batch = validRows.slice(i, i + UPDATE_BATCH_SIZE)
+  const parentIds = [...new Set(parentRows.map((row) => row.parentId))]
+  const existingParentIds = await getExistingIds(company, parentIds)
+
+  const validRows = parentRows.filter((row) =>
+    existingParentIds.has(row.parentId),
+  )
+
+  for (let i = 0; i < validRows.length; i += INSERT_BATCH_SIZE) {
+    const batch = validRows.slice(i, i + INSERT_BATCH_SIZE)
 
     const values = sql.join(
       batch.map(
@@ -132,155 +145,53 @@ async function upsertCompanyCompany(rows: CompanyRelations['companyCompany']) {
   }
 }
 
-async function upsertCompanyGame(rows: CompanyRelations['companyGame']) {
-  // Deduplicate by company, game and relationship type.
+async function upsertCompanyGame(rows: CompanyGameInsert[]) {
+  if (rows.length === 0) return
+
   const uniqueRows = [
     ...new Map(
       rows.map((row) => [`${row.companyId}:${row.gameId}:${row.type}`, row]),
     ).values(),
   ]
 
-  const cleanedRows = uniqueRows.filter(
-    (row) =>
-      Number.isFinite(row.companyId) &&
-      Number.isFinite(row.gameId) &&
-      row.companyId > 0 &&
-      row.gameId > 0,
-  )
+  const companyIds = [...new Set(uniqueRows.map((row) => row.companyId))]
+  const gameIds = [...new Set(uniqueRows.map((row) => row.gameId))]
 
-  if (cleanedRows.length === 0) return
-
-  const companyIds = cleanedRows.map((row) => row.companyId)
-  const gameIds = cleanedRows.map((row) => row.gameId)
-
-  const [stillMissingCompanies, stillMissingGames] = await Promise.all([
-    ensureCompaniesExist(companyIds),
-    ensureGamesExist(gameIds),
+  const [existingCompanyIds, existingGameIds] = await Promise.all([
+    getExistingIds(company, companyIds),
+    getExistingIds(game, gameIds),
   ])
 
-  const validRows = cleanedRows.filter(
+  const validRows = uniqueRows.filter(
     (row) =>
-      !stillMissingCompanies.has(row.companyId) &&
-      !stillMissingGames.has(row.gameId),
+      existingCompanyIds.has(row.companyId) && existingGameIds.has(row.gameId),
   )
 
-  for (let i = 0; i < validRows.length; i += INSERT_BATCH_SIZE) {
-    const batch = validRows.slice(i, i + INSERT_BATCH_SIZE)
-
-    await db.insert(companyGame).values(batch).onConflictDoNothing()
-  }
+  await insertInBatches(
+    validRows,
+    (batch) => db.insert(companyGame).values(batch).onConflictDoNothing(),
+    INSERT_BATCH_SIZE,
+  )
 }
 
-// Generic existence and fetching helper.
-async function ensureEntitiesExist(
+async function getExistingIds(
+  table: typeof company | typeof game,
   ids: number[],
-  entityName: string,
-  findExisting: (ids: number[]) => Promise<number[]>,
-  fetchAndUpsert: (ids: number[]) => Promise<number[]>,
 ): Promise<Set<number>> {
-  const uniqueIds = [
-    ...new Set(ids.filter((id) => Number.isFinite(id) && id > 0)),
-  ]
+  const existingIds = new Set<number>()
 
-  if (uniqueIds.length === 0) return new Set()
+  for (let i = 0; i < ids.length; i += 1000) {
+    const batch = ids.slice(i, i + 1000)
 
-  const existingIds = await findExisting(uniqueIds)
-  const existingSet = new Set(existingIds)
+    const existing = await db
+      .select({ id: table.igdbId })
+      .from(table)
+      .where(inArray(table.igdbId, batch))
 
-  const missingIds = uniqueIds.filter((id) => !existingSet.has(id))
-
-  if (missingIds.length === 0) return new Set()
-
-  console.log(
-    `Fetching ${missingIds.length} missing ${entityName} for relations...`,
-  )
-
-  const fetchedIds = new Set<number>()
-
-  for (let i = 0; i < missingIds.length; i += FETCH_BATCH_SIZE) {
-    const batchIds = missingIds.slice(i, i + FETCH_BATCH_SIZE)
-
-    const batchFetchedIds = await fetchAndUpsert(batchIds)
-
-    for (const id of batchFetchedIds) {
-      fetchedIds.add(id)
+    for (const row of existing) {
+      existingIds.add(row.id)
     }
   }
 
-  const stillMissing = missingIds.filter((id) => !fetchedIds.has(id))
-
-  if (stillMissing.length > 0) {
-    console.warn(
-      `Still missing ${entityName} IDs: ${stillMissing.join(', ')}. Skipping relations for them.`,
-    )
-  }
-
-  return new Set(stillMissing)
-}
-
-async function ensureCompaniesExist(
-  companyIds: number[],
-): Promise<Set<number>> {
-  return ensureEntitiesExist(
-    companyIds,
-    'companies',
-
-    async (ids) => {
-      const existing = await db
-        .select({ id: company.igdbId })
-        .from(company)
-        .where(inArray(company.igdbId, ids))
-
-      return existing.map((row) => row.id)
-    },
-
-    async (ids) => {
-      const query = `
-        fields id, name, slug, country, description, start_date,
-               url, status, logo.url, updated_at;
-        where id = (${ids.join(',')});
-      `
-
-      const rawCompanies = await requestIGDB<RawCompany>('companies', query)
-
-      if (rawCompanies.length === 0) return []
-
-      await upsertCompany(mapCompany(rawCompanies))
-
-      return rawCompanies.map((company) => company.id)
-    },
-  )
-}
-
-async function ensureGamesExist(gameIds: number[]): Promise<Set<number>> {
-  return ensureEntitiesExist(
-    gameIds,
-    'games',
-
-    async (ids) => {
-      const existing = await db
-        .select({ id: game.igdbId })
-        .from(game)
-        .where(inArray(game.igdbId, ids))
-
-      return existing.map((row) => row.id)
-    },
-
-    async (ids) => {
-      const query = `
-        fields id, name, url, cover.url, themes.name, genres.name,
-               first_release_date, game_engines.name, game_status,
-               game_type, storyline, slug, updated_at, summary;
-        where id = (${ids.join(',')});
-      `
-
-      const rawGames = await requestIGDB<RawGame>('games', query)
-
-      if (rawGames.length === 0) return []
-
-      await upsertGame(mapGame(rawGames))
-
-      return rawGames.map((game) => game.id)
-    },
-  )
+  return existingIds
 }

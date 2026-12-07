@@ -1,5 +1,5 @@
+import { platform } from '@backloggy/database'
 import { sql } from 'drizzle-orm'
-import { platform } from '@/db/schema/igdb.js'
 import { db } from '@/lib/db.js'
 import { unixTimeStampToDate } from '../utils/index.js'
 

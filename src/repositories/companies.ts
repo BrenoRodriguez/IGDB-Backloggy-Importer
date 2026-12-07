@@ -1,14 +1,11 @@
+import { company } from '@backloggy/database'
 import { sql } from 'drizzle-orm'
-import { company } from '@/db/schema/igdb.js'
 import { db } from '@/lib/db.js'
 import {
   COMPANY_STATUS,
   COUNTRIES_BY_COUNTRY_CODE,
 } from '../constants/index.js'
-import {
-  optionalUnixTimeStampToDate,
-  unixTimeStampToDate,
-} from '../utils/type-conversion.js'
+import { optionalUnixTimeStampToDate } from '../utils/type-conversion.js'
 
 type RawCompany = {
   id: number

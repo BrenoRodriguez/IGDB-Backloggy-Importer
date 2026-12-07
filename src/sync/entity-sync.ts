@@ -1,12 +1,20 @@
 import { requestIGDBMultiQuery } from '@/lib/igdb/request.js'
 import { REQUEST_LIMIT_API } from '../constants/index.js'
-import type { EntityConfig } from './registry.js'
+import type { EntityRegistry } from './registry.js'
 
 const CONCURRENCY = 5
 const MULTI_QUERY_AMOUNT = 4
 
-export async function firstSyncEntity(entityConfig: EntityConfig) {
-  const { endpoint, fields, mapper, upserter, key } = entityConfig
+export async function firstSyncEntity(entityConfig: EntityRegistry) {
+  const {
+    endpoint,
+    fields,
+    mapper,
+    upserter,
+    relationMapper,
+    relationStager,
+    key,
+  } = entityConfig
 
   const fieldsString = fields.join(', ')
   const batchSize = REQUEST_LIMIT_API * MULTI_QUERY_AMOUNT
@@ -26,13 +34,13 @@ export async function firstSyncEntity(entityConfig: EntityConfig) {
         const offset = startOffset + index * REQUEST_LIMIT_API
 
         return `
-            query ${endpoint} "${key}_${offset}" {
-              fields ${fieldsString};
-              sort id asc;
-              limit ${REQUEST_LIMIT_API};
-              offset ${offset};
-            };
-          `
+          query ${endpoint} "${key}_${offset}" {
+            fields ${fieldsString};
+            sort id asc;
+            limit ${REQUEST_LIMIT_API};
+            offset ${offset};
+          };
+        `
       })
 
       try {
@@ -48,6 +56,12 @@ export async function firstSyncEntity(entityConfig: EntityConfig) {
         const mappedItems = mapper(rawItems)
 
         await upserter(mappedItems)
+
+        if (relationMapper && relationStager) {
+          const mappedRelations = relationMapper(rawItems)
+
+          await relationStager(mappedRelations)
+        }
 
         completedPages += pages.length
         totalItems += rawItems.length

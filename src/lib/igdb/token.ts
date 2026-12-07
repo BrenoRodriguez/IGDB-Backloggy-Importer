@@ -1,4 +1,4 @@
-import { token } from '@/db/schema/index.js'
+import { token } from '@backloggy/database'
 import { db } from '../db.js'
 import { twitchApi } from './api.js'
 

@@ -1,16 +1,22 @@
-import { mapCollection, upsertCollection } from '../repositories/collections.js'
+import {
+  mapCompanyRelationsToStaging,
+  stageCompanyRelations,
+} from '@/repositories/company-relations.js'
+import { mapGameMode, upsertGameMode } from '@/repositories/game-modes.ts'
+import {
+  mapGameRelationsToStaging,
+  stageGameRelations,
+} from '@/repositories/game-relations.js'
+import {
+  mapPlayerPerspective,
+  upsertPlayerPerspective,
+} from '@/repositories/player-perspectives.ts'
+import { mapTheme, upsertTheme } from '@/repositories/themes.ts'
 import { mapCompany, upsertCompany } from '../repositories/companies.js'
-import {
-  mapCompanyRelations,
-  upsertCompanyRelations,
-} from '../repositories/company-relations.js'
 import { mapFranchise, upsertFranchise } from '../repositories/franchises.js'
-import {
-  mapGameRelations,
-  upsertGameRelations,
-} from '../repositories/game-relations.js'
 import { mapGame, upsertGame } from '../repositories/games.js'
 import { mapPlatform, upsertPlatform } from '../repositories/platforms.js'
+import { mapSeries, upsertSeries } from '../repositories/series.ts'
 
 export type EntitySyncKey =
   | 'game'
@@ -18,124 +24,144 @@ export type EntitySyncKey =
   | 'collection'
   | 'company'
   | 'platform'
+  | 'theme'
   | 'gameRelation'
   | 'platformRelation'
   | 'companyRelation'
-
-export type EntityConfig<TRaw = any, TMapped = any> = {
+  | 'gameMode'
+  | 'playerPerspective'
+export type EntityRegistry<TRaw = any, TMapped = any, TRelation = any> = {
   key: EntitySyncKey
   endpoint: string
   fields: string[]
   mapper: (raw: TRaw) => TMapped
   upserter: (raw: TMapped) => Promise<void>
+  relationMapper?: (raw: TRaw[]) => TRelation
+  relationStager?: (relations: TRelation) => Promise<void>
 }
 
-export type EntityRegistry = {
-  entities: EntityConfig[]
-  relations: EntityConfig[]
-}
-
-export const entityRegistry: EntityRegistry = {
-  entities: [
-    {
-      key: 'game',
-      endpoint: 'games',
-      fields: [
-        'id',
-        'name',
-        'url',
-        'cover.url',
-        'themes.name',
-        'genres.name',
-        'first_release_date',
-        'game_engines.name',
-        'game_status',
-        'game_type',
-        'storyline',
-        'slug',
-        'updated_at',
-        'summary',
-      ],
-      mapper: mapGame,
-      upserter: upsertGame,
-    },
-    {
-      key: 'franchise',
-      endpoint: 'franchises',
-      fields: ['id', 'name', 'slug', 'updated_at'],
-      mapper: mapFranchise,
-      upserter: upsertFranchise,
-    },
-    {
-      key: 'collection',
-      endpoint: 'collections',
-      fields: ['id', 'name', 'slug', 'updated_at'],
-      mapper: mapCollection,
-      upserter: upsertCollection,
-    },
-    {
-      key: 'company',
-      endpoint: 'companies',
-      fields: [
-        'id',
-        'name',
-        'slug',
-        'country',
-        'description',
-        'start_date',
-        'url',
-        'status',
-        'logo.url',
-        'updated_at',
-      ],
-      mapper: mapCompany,
-      upserter: upsertCompany,
-    },
-    {
-      key: 'platform',
-      endpoint: 'platforms',
-      fields: [
-        'id',
-        'slug',
-        'abbreviation',
-        'alternative_name',
-        'name',
-        'platform_logo.url',
-        'platform_family.name',
-        'updated_at',
-      ],
-      mapper: mapPlatform,
-      upserter: upsertPlatform,
-    },
-  ],
-  relations: [
-    {
-      key: 'gameRelation',
-      endpoint: 'games',
-      fields: [
-        'id',
-        'remakes',
-        'remasters',
-        'ports',
-        'dlcs',
-        'expansions',
-        'bundles',
-        'similar_games',
-        'standalone_expansions',
-        'expanded_games',
-        'collections',
-        'franchises',
-        'platforms',
-      ],
-      mapper: mapGameRelations,
-      upserter: upsertGameRelations,
-    },
-    {
-      key: 'companyRelation',
-      endpoint: 'companies',
-      fields: ['id', 'parent', 'published', 'developed'],
-      mapper: mapCompanyRelations,
-      upserter: upsertCompanyRelations,
-    },
-  ],
-}
+export const entityRegistry: EntityRegistry[] = [
+  {
+    key: 'game',
+    endpoint: 'games',
+    fields: [
+      'id',
+      'name',
+      'url',
+      'cover.url',
+      'themes',
+      'game_modes',
+      'player_perspectives',
+      'genres.name',
+      'first_release_date',
+      'game_engines.name',
+      'game_status',
+      'game_type',
+      'storyline',
+      'slug',
+      'updated_at',
+      'summary',
+      'artworks.artwork_type',
+      'artworks.url',
+      'artworks.width',
+      'artworks.height',
+      'screenshots.url',
+      'screenshots.width',
+      'screenshots.height',
+      // Relations
+      'remakes',
+      'remasters',
+      'ports',
+      'dlcs',
+      'expansions',
+      'bundles',
+      'standalone_expansions',
+      'expanded_games',
+      'collections',
+      'franchises',
+      'platforms',
+      'version_parent',
+      'videos.video_id',
+      'videos.name',
+    ],
+    mapper: mapGame,
+    upserter: upsertGame,
+    relationMapper: mapGameRelationsToStaging,
+    relationStager: stageGameRelations,
+  },
+  {
+    key: 'franchise',
+    endpoint: 'franchises',
+    fields: ['id', 'name', 'slug', 'updated_at'],
+    mapper: mapFranchise,
+    upserter: upsertFranchise,
+  },
+  {
+    key: 'collection',
+    endpoint: 'collections',
+    fields: ['id', 'name', 'slug', 'updated_at'],
+    mapper: mapSeries,
+    upserter: upsertSeries,
+  },
+  {
+    key: 'company',
+    endpoint: 'companies',
+    fields: [
+      'id',
+      'name',
+      'slug',
+      'country',
+      'description',
+      'start_date',
+      'url',
+      'status',
+      'logo.url',
+      'updated_at',
+      //Relations
+      'parent',
+      'published',
+      'developed',
+    ],
+    mapper: mapCompany,
+    upserter: upsertCompany,
+    relationMapper: mapCompanyRelationsToStaging,
+    relationStager: stageCompanyRelations,
+  },
+  {
+    key: 'platform',
+    endpoint: 'platforms',
+    fields: [
+      'id',
+      'slug',
+      'abbreviation',
+      'alternative_name',
+      'name',
+      'platform_logo.url',
+      'platform_family.name',
+      'updated_at',
+    ],
+    mapper: mapPlatform,
+    upserter: upsertPlatform,
+  },
+  {
+    key: 'theme',
+    endpoint: 'themes',
+    fields: ['id', 'slug', 'name', 'updated_at'],
+    mapper: mapTheme,
+    upserter: upsertTheme,
+  },
+  {
+    key: 'gameMode',
+    endpoint: 'game_modes',
+    fields: ['id', 'slug', 'name', 'updated_at'],
+    mapper: mapGameMode,
+    upserter: upsertGameMode,
+  },
+  {
+    key: 'playerPerspective',
+    endpoint: 'player_perspectives',
+    fields: ['id', 'slug', 'name', 'updated_at'],
+    mapper: mapPlayerPerspective,
+    upserter: upsertPlayerPerspective,
+  },
+]

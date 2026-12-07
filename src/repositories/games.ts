@@ -1,12 +1,12 @@
+import { game } from '@backloggy/database'
 import { sql } from 'drizzle-orm'
-import { game } from '@/db/schema/igdb.js'
 import { db } from '@/lib/db.js'
 import { GAME_STATUS, GAME_TYPES } from '../constants/index.js'
 import {
+  filterMediaPerDimensions,
   firstItemFromArray,
   normalizeObjectArrayToName,
   optionalUnixTimeStampToDate,
-  unixTimeStampToDate,
 } from '../utils/index.js'
 
 type RawGame = {
@@ -22,11 +22,23 @@ type RawGame = {
   slug: string
   storyline?: string
   summary?: string
-  themes?: { id: number; name: string }[]
   updated_at: number
   url: string
   game_type: number
   game_status: number
+  artworks?: {
+    id: number
+    url: string
+    artwork_type: number
+    width: number
+    height: number
+  }[]
+  screenshots?: {
+    id: number
+    url: string
+    width: number
+    height: number
+  }[]
 }
 
 type Game = typeof game.$inferInsert
@@ -45,9 +57,32 @@ export function mapGame(rawGames: RawGame[]): Game[] {
     url: rawGame.url ?? null,
     type: GAME_TYPES.get(rawGame.game_type) ?? null,
     status: GAME_STATUS.get(rawGame.game_status) ?? null,
-    themes: normalizeObjectArrayToName(rawGame.themes) ?? [],
+    banner: getArtworkURL(rawGame.artworks, rawGame.screenshots),
     updatedAt: optionalUnixTimeStampToDate(rawGame.updated_at),
   }))
+}
+
+function getArtworkURL(
+  artworks: RawGame['artworks'],
+  screenshots: RawGame['screenshots'],
+) {
+  const filteredArtworks = artworks?.filter(
+    (artwork) => artwork.artwork_type === 1,
+  )
+
+  const landscapeArtworks = filterMediaPerDimensions(filteredArtworks ?? [])
+  const artworkURL = landscapeArtworks[0]?.url
+
+  if (artworkURL) return `https:${artworkURL}`
+
+  return getDefaultScreenshotBanner(screenshots)
+}
+
+function getDefaultScreenshotBanner(screenshots: RawGame['screenshots']) {
+  const landscapeScreenshots = filterMediaPerDimensions(screenshots ?? [])
+  const screenshotURL = landscapeScreenshots[0]?.url
+
+  return screenshotURL ? `https:${screenshotURL}` : null
 }
 
 export async function upsertGame(games: Game[]) {
@@ -62,6 +97,7 @@ export async function upsertGame(games: Game[]) {
         name: sql`excluded.name`,
         slug: sql`excluded.slug`,
         cover: sql`excluded.cover`,
+        banner: sql`excluded.banner`,
         releaseDate: sql`excluded.release_date`,
         engine: sql`excluded.engine`,
         genres: sql`excluded.genres`,
@@ -70,7 +106,6 @@ export async function upsertGame(games: Game[]) {
         url: sql`excluded.url`,
         type: sql`excluded.type`,
         status: sql`excluded.status`,
-        themes: sql`excluded.themes`,
         updatedAt: sql`excluded.updated_at`,
       },
     })
